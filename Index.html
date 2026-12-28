@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Face Subway Runner</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #090d16;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+      touch-action: none;
+    }
+    .hud {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 16px;
+      background: rgba(2, 6, 23, 0.78);
+      padding: 8px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      font-weight: 700;
+      font-size: 14px;
+      z-index: 10;
+    }
+    canvas {
+      border-radius: 14px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+      background: #111827;
+      max-width: 100vw;
+      max-height: 92vh;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: rgba(2, 6, 23, 0.72);
+      z-index: 20;
+      text-align: center;
+      padding: 20px;
+    }
+    .overlay.hidden { display: none; }
+    button {
+      background: #38bdf8;
+      color: #020617;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 10px;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .hint { font-size: 13px; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>Score: <span id="score">0</span></div>
+    <div>Coins: <span id="coins">0</span></div>
+    <div>Best: <span id="best">0</span></div>
+  </div>
+
+  <canvas id="game" width="420" height="720"></canvas>
+
+  <div id="overlay" class="overlay">
+    <h1 id="overlayTitle">Face Subway Runner</h1>
+    <p class="hint">← → / Swipe: Lane &nbsp;|&nbsp; ↑ / Space: Jump &nbsp;|&nbsp; ↓: Slide</p>
+    <button id="startBtn">Start Game</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const scoreEl = document.getElementById("score");
+    const coinsEl = document.getElementById("coins");
+    const bestEl = document.getElementById("best");
+    const overlay = document.getElementById("overlay");
+    const overlayTitle = document.getElementById("overlayTitle");
+    const startBtn = document.getElementById("startBtn");
+
+    const lanes = [90, 210, 330];
+    const groundY = 585;
+
+    // Repo root me apni photo ka naam face.png rakhein
+    const faceImg = new Image();
+    let faceLoaded = false;
+    faceImg.onload = () => { faceLoaded = true; };
+    faceImg.src = "face.png";
+
+    let bestScore = Number(localStorage.getItem("runner_best") || 0);
+    bestEl.textContent = bestScore;
+
+    let state = {
+      running: false,
+      lane: 1,
+      x: lanes[1],
+      y: groundY,
+      vy: 0,
+      jumpCount: 0,
+      slideTimer: 0,
+      speed: 6.5,
+      score: 0,
+      coins: 0,
+      trackOffset: 0,
+      obstacles: [],
+      coinItems: [],
+      spawnTimer: 0
+    };
+
+    function resetGame() {
+      state = {
+        running: true,
+        lane: 1,
+        x: lanes[1],
+        y: groundY,
+        vy: 0,
+        jumpCount: 0,
+        slideTimer: 0,
+        speed: 6.5,
+        score: 0,
+        coins: 0,
+        trackOffset: 0,
+        obstacles: [],
+        coinItems: [],
+        spawnTimer: 0
+      };
+      scoreEl.textContent = "0";
+      coinsEl.textContent = "0";
+      overlay.classList.add("hidden");
+    }
+
+    function jump() {
+      if (!state.running) return;
+      if (state.jumpCount < 2) {
+        state.vy = -15.5;
+        state.jumpCount++;
+        state.slideTimer = 0;
+      }
+    }
+
+    function slide() {
+      if (!state.running) return;
+      if (state.y >= groundY - 1) {
+        state.slideTimer = 28;
+      } else {
+        state.vy = Math.max(state.vy, 10);
+      }
+    }
+
+    function moveLane(delta) {
+      if (!state.running) return;
+      state.lane = Math.max(0, Math.min(2, state.lane + delta));
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a") moveLane(-1);
+      if (e.key === "ArrowRight" || e.key === "d") moveLane(1);
+      if (e.key === "ArrowUp" || e.key === " ") { e.preventDefault(); jump(); }
+      if (e.key === "ArrowDown" || e.key === "s") { e.preventDefault(); slide(); }
+    });
+
+    let touchStartX = 0, touchStartY = 0;
+    canvas.addEventListener("touchstart", (e) => {
+      const t = e.touches[0];
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+    }, { passive: true });
+
+    canvas.addEventListener("touchend", (e) => {
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 28) moveLane(1);
+        else if (dx < -28) moveLane(-1);
+      } else {
+        if (dy < -28) jump();
+        else if (dy > 28) slide();
+      }
+    }, { passive: true });
+
+    function spawnPattern() {
+      const lane = Math.floor(Math.random() * 3);
+      const isHighBarrier = Math.random() < 0.32;
+      state.obstacles.push({
+        lane,
+        y: -80,
+        w: 68,
+        h: isHighBarrier ? 34 : 58,
+        elevated: isHighBarrier // true = slide under, false = jump over
+      });
+
+      const coinLane = (lane + (Math.random() < 0.5 ? 1 : 2)) % 3;
+      for (let i = 0; i < 3; i++) {
+        state.coinItems.push({
+          lane: coinLane,
+          y: -150 - i * 38,
+          collected: false
+        });
+      }
+    }
+
+    function drawBackground() {
+      const sky = ctx.createLinearGradient(0, 0, 0, 260);
+      sky.addColorStop(0, "#0f172a");
+      sky.addColorStop(1, "#1e3a8a");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, canvas.width, 260);
+
+      // Subway tracks
+      ctx.fillStyle = "#1f2937";
+      ctx.fillRect(30, 220, canvas.width - 60, canvas.height - 220);
+
+      lanes.forEach((cx) => {
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx - 26, 220);
+        ctx.lineTo(cx - 48, canvas.height);
+        ctx.moveTo(cx + 26, 220);
+        ctx.lineTo(cx + 48, canvas.height);
+        ctx.stroke();
+
+        // Sleepers
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+        ctx.lineWidth = 4;
+        for (let y = 220 + (state.trackOffset % 44); y < canvas.height; y += 44) {
+          ctx.beginPath();
+          ctx.moveTo(cx - 42, y);
+          ctx.lineTo(cx + 42, y);
+          ctx.stroke();
+        }
+      });
+    }
+
+    function drawPlayer() {
+      const sliding = state.slideTimer > 0;
+      const bodyH = sliding ? 38 : 66;
+      const bodyTop = state.y - bodyH;
+
+      // Shadow
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.beginPath();
+      ctx.ellipse(state.x, groundY + 12, 30, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Runner torso
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.roundRect(state.x - 22, bodyTop, 44, bodyH, 12);
+      ctx.fill();
+
+      // Circular face avatar
+      const r = 27;
+      const fy = bodyTop - r + 6;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(state.x, fy, r, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.clip();
+
+      if (faceLoaded) {
+        ctx.drawImage(faceImg, state.x - r, fy - r, r * 2, r * 2);
+      } else {
+        ctx.fillStyle = "#facc15";
+        ctx.fillRect(state.x - r, fy - r, r * 2, r * 2);
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(state.x, fy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    function gameOver() {
+      state.running = false;
+      if (state.score > bestScore) {
+        bestScore = state.score;
+        localStorage.setItem("runner_best", String(bestScore));
+        bestEl.textContent = bestScore;
+      }
+      overlayTitle.textContent = `Game Over — Score: ${state.score}`;
+      overlay.classList.remove("hidden");
+    }
+
+    function update() {
+      if (!state.running) return;
+
+      state.speed = Math.min(14.5, state.speed + 0.0025);
+      state.trackOffset += state.speed;
+      state.score += Math.floor(state.speed * 0.25);
+      scoreEl.textContent = state.score;
+
+      const targetX = lanes[state.lane];
+      state.x += (targetX - state.x) * 0.24;
+
+      state.vy += 0.9;
+      state.y += state.vy;
+      if (state.y >= groundY) {
+        state.y = groundY;
+        state.vy = 0;
+        state.jumpCount = 0;
+      }
+      if (state.slideTimer > 0) state.slideTimer--;
+
+      state.spawnTimer--;
+      if (state.spawnTimer <= 0) {
+        spawnPattern();
+        state.spawnTimer = Math.max(42, Math.floor(85 - state.speed * 3));
+      }
+
+      const sliding = state.slideTimer > 0;
+      const pTop = state.y - (sliding ? 38 : 66) - 48;
+      const pBottom = state.y;
+
+      for (const obs of state.obstacles) {
+        obs.y += state.speed;
+        const ox = lanes[obs.lane];
+        const obsTop = obs.elevated ? groundY - 96 : groundY - obs.h;
+        const obsBottom = obsTop + obs.h;
+
+        const sameLane = Math.abs(state.x - ox) < 38;
+        const overlapY = pBottom > obsTop + 6 && pTop < obsBottom - 6;
+        if (sameLane && overlapY) {
+          gameOver();
+          return;
+        }
+      }
+      state.obstacles = state.obstacles.filter((o) => o.y < canvas.height + 100);
+
+      for (const c of state.coinItems) {
+        c.y += state.speed;
+        const cx = lanes[c.lane];
+        const cy = groundY - 35 - (canvas.height - c.y) * 0.12;
+        if (!c.collected && Math.hypot(state.x - cx, state.y - 35 - c.y * 0.0) < 42) {
+          // Simple lane & vertical proximity check
+        }
+        const hit = !c.collected && Math.abs(state.x - cx) < 36 && Math.abs((state.y - 35) - (c.y > 420 ? groundY - 35 : c.y)) < 48;
+        if (!c.collected && Math.abs(state.x - cx) < 34 && c.y > groundY - 120 && c.y < groundY + 20) {
+          c.collected = true;
+          state.coins++;
+          state.score += 25;
+          coinsEl.textContent = state.coins;
+          scoreEl.textContent = state.score;
+        }
+      }
+      state.coinItems = state.coinItems.filter((c) => c.y < canvas.height + 80);
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawBackground();
+
+      for (const c of state.coinItems) {
+        if (c.collected) continue;
+        const cx = lanes[c.lane];
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.arc(cx, c.y, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      for (const obs of state.obstacles) {
+        const ox = lanes[obs.lane];
+        const obsTop = obs.elevated ? groundY - 96 : groundY - obs.h;
+        ctx.fillStyle = obs.elevated ? "#f97316" : "#ef4444";
+        ctx.beginPath();
+        ctx.roundRect(ox - obs.w / 2, obsTop, obs.w, obs.h, 8);
+        ctx.fill();
+      }
+
+      drawPlayer();
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    startBtn.addEventListener("click", resetGame);
+    draw();
+    loop();
+  </script>
+</body>
+</html>
